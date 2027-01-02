@@ -184,6 +184,12 @@ def read_outline(path: Path) -> BaseGeometry:
     return shapely.union_all(added).difference(shapely.union_all(removed))
 
 
+def outline_of(map_file: Path) -> BaseGeometry:
+    """The area that a downloaded file covers."""
+    name = map_file.name.removesuffix(MAP_SUFFIX)
+    return read_outline(map_file.with_name(name + OUTLINE_SUFFIX))
+
+
 def _box(bbox: str) -> BaseGeometry:
     south, west, north, east = (float(value) for value in bbox.split(","))
     return box(west, south, east, north)
