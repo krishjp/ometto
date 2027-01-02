@@ -330,6 +330,15 @@ def test_a_preview_changes_nothing_and_says_what_an_import_would(trails, capsys)
     assert "Turned" not in said and "Length" not in said
 
 
+def test_a_preview_keeps_each_line_that_stays_once(trails):
+    """Two copies of every line there is took more memory than a server has."""
+    osm.seed_canonical_routes(BBOX)
+    found = preview.preview_import(osm.fetch_map_data(BBOX))
+    assert set(trails.values()) <= found.after.keys() == found.before.keys()
+    assert all(found.after[id] is trail for id, trail in found.before.items())
+    assert all(isinstance(t.points, bytes) for t in found.after.values())
+
+
 def test_nobody_waits_for_a_preview(trails, monkeypatch):
     """While it runs, the real trails can be locked, changed and rated."""
     checked = []

@@ -9,8 +9,10 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 import requests
+import shapely
 from geoalchemy2.shape import from_shape, to_shape
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
+from shapely.geometry.base import BaseGeometry
 from sqlmodel import Session, delete, func, select
 
 from app.core.constants import DEFAULT_SEED_BBOX
@@ -22,7 +24,6 @@ from app.models.models import (
     TrailPoint,
 )
 from app.services.areas import Area, areas_query, read_areas, set_areas
-from app.services.bike_in import set_bike_ins
 from app.services.approaches import (
     PathNetwork,
     join_way,
@@ -54,9 +55,16 @@ from app.services.osm_files import (
     MapFileError,
     find_map,
     map_date,
+    outline_of,
     read_map,
 )
-from app.services.osm_lines import MIN_TRAIL_M, join_ways, main_ways, named_trails
+from app.services.osm_lines import (
+    MAX_GAP_M,
+    MIN_TRAIL_M,
+    join_ways,
+    main_ways,
+    named_trails,
+)
 from app.services.sections import get_or_create_section, move_points, move_sections
 from app.services.trail_lock import changing_trails
 from app.services.sac_scale import grades_of
@@ -65,8 +73,10 @@ from app.services.trail_line import (
     TrailLine,
     facing,
     geodesic_length,
+    in_metres,
+    metres_per_degree,
 )
-from app.services.trail_names import have_same_name, name_via
+from app.services.trail_names import have_same_name, name_key, name_via
 from app.services.trail_rules import (
     CLOSED,
     MIN_CLOSED_M,
@@ -148,6 +158,12 @@ APPROACH_REACH_M = 100.0
 # Rim Trail and the stage of the Hayduke Trail along it (95%), so those need more.
 SAME_NAME_OVERLAP = (0.75, 30.0)
 OTHER_NAME_OVERLAP = (0.97, 15.0)
+# Two areas can each have another part of a trail, which share this much at least
+MIN_SHARED_PART = 0.1
+# A path with this much of it along a trail of its name is a piece of that
+PIECE_SHARE = 0.95
+# A line was cut where the area ends if most of what it misses is past there
+MOST_OF_MISSING = 0.5
 
 
 class OverpassError(RuntimeError):
@@ -158,13 +174,19 @@ class OverpassError(RuntimeError):
 class ImportRun:
     """
     The trails imported so far, the names of others that turned out to be one, and the
+    The trails imported so far, the names of others that turned out to be one, and the
     paths, roads and places around them, if known. The rest is what the owner may want
     to know: names and why they were left out, with our trail if we have it, and the
-    trails that couldn't be changed.
+    trails that couldn't be changed. `read` is the ground whose paths were read, if only
+    a part, and `cut` the trails that have more past its edge. `paths` is the lines that
+    were put together from paths, by the key of their name.
     """
 
     network: Optional[PathNetwork] = None
     places: Optional[Places] = None
+    read: Optional[BaseGeometry] = None
+    cut: set[int] = field(default_factory=set)
+    paths: Dict[str, List[LineString]] = field(default_factory=dict)
     done: set[int] = field(default_factory=set)
     other_names: Dict[int, List[str]] = field(default_factory=dict)
     left_out: List[tuple[str, str, Optional[int]]] = field(default_factory=list)
@@ -184,6 +206,8 @@ class MapData:
     has_all_areas: bool = True
     source: str = "OpenStreetMap's server"
     missing: List[str] = field(default_factory=list)
+    # What a map file covers. None for a server, which has everywhere
+    covered: Optional[BaseGeometry] = None
 
 
 def _overpass(query: str) -> Optional[List[Dict[str, Any]]]:
@@ -568,6 +592,30 @@ def _same_trail(
     return max(found, key=lambda f: f[:2])[2] if found else None
 
 
+def _whole_of(
+    element: Dict[str, Any], line: LineString, session: Session
+) -> Optional[CanonicalRoute]:
+    """
+    The longer trail of the same name that paths are only a piece of. The map's other
+    pieces of it can have become something else since, such as a road.
+    """
+    if element["id"] > 0 and element["type"] == "relation":
+        return None  # Somebody mapped it as a hike of its own
+    reach_m = SAME_NAME_OVERLAP[1]
+    reach = reach_m / METERS_PER_DEGREE * 2
+    near = func.ST_DWithin(CanonicalRoute.geometry, from_shape(line, 4326), reach)
+    routes = session.exec(
+        select(CanonicalRoute)
+        .where(CanonicalRoute.parent_id.is_(None), near)
+        .order_by(CanonicalRoute.length_m.desc().nulls_last(), CanonicalRoute.id)
+    ).all()
+    for route in routes:
+        if have_same_name(route.map_name or route.name, _name_of(element)):
+            if shares(line, to_shape(route.geometry), reach_m)[0] >= PIECE_SHARE:
+                return route
+    return None
+
+
 def _name_of(element: Dict[str, Any]) -> str:
     tags = element.get("tags", {})
     return tags.get("name") or tags.get("ref") or f"Unnamed Trail {element['id']}"
@@ -679,6 +727,50 @@ def _ends_at_a_place(route: CanonicalRoute, session: Session) -> bool:
     return point is not None
 
 
+def _is_cut_off(line: LineString, route: CanonicalRoute, run: ImportRun) -> bool:
+    """
+    Whether a line is only the part of our trail that is in the area, and shorter. Paths
+    are read up to a little past it, and a file ends at the state's border, so the import
+    of the area next door may have found more of a trail.
+    """
+    ours = to_shape(route.geometry)
+    if run.read is None or run.read.covers(ours):
+        return False
+    if geodesic_length(line.coords) >= geodesic_length(ours.coords):
+        return False
+    _, reach_m = SAME_NAME_OVERLAP
+    if shares(line, ours, reach_m)[0] < MIN_SHARED_PART:
+        return False
+    latitude = line.coords[0][1]
+    scale = metres_per_degree(latitude)
+    along = in_metres(line, latitude).buffer(reach_m)
+    missing = in_metres(ours, latitude).difference(along)
+    past = missing.difference(shapely.transform(run.read, lambda p: p * scale))
+    return missing.length > reach_m and past.length > MOST_OF_MISSING * missing.length
+
+
+def _is_rest_mapped(
+    element: Dict[str, Any], line: LineString, route: CanonicalRoute, run: ImportRun
+) -> bool:
+    """
+    Whether a line is only one of the pieces that our trail was joined from, and the
+    others are still on the map. Joining lines can do more than joining their paths.
+    """
+    ours = to_shape(route.geometry)
+    _, reach_m = SAME_NAME_OVERLAP
+    others = run.paths.get(name_key(_name_of(element)), [])
+    if len(others) < 2 or geodesic_length(line.coords) >= route.length_m:
+        return False
+    if shares(line, ours, reach_m)[0] < PIECE_SHARE:
+        return False
+    latitude = line.coords[0][1]
+    near = [in_metres(other, latitude).buffer(reach_m) for other in others]
+    whole = in_metres(ours, latitude)
+    missing = whole.difference(shapely.union_all(near))
+    alone = whole.difference(in_metres(line, latitude).buffer(reach_m))
+    return alone.length > MAX_GAP_M and missing.length <= MAX_GAP_M
+
+
 def import_trail(
     element: Dict[str, Any],
     context: Optional[List[Dict]],
@@ -720,6 +812,17 @@ def import_trail(
         route.is_inactive = True
         session.add(route)
         logger.info(f"Hid {name} ({osm_id}), which is {why_hidden}.")
+    if route and osm_id < 0 and not used_line(route, session):
+        if _is_cut_off(line, route, run):
+            logger.info(f"Kept the line of {name} ({osm_id}), which goes on elsewhere.")
+            run.unchanged[route.id] = "it goes on past the area, so it kept its line"
+            run.cut.add(route.id)
+            return route
+        if _is_rest_mapped(element, line, route, run):
+            logger.info(f"Kept the line of {name} ({osm_id}), joined from pieces.")
+            run.unchanged[route.id] = "its pieces were joined, so it kept its line"
+            run.cut.add(route.id)
+            return route
     line = used_line(route, session) or line
     if route and route.way_back:
         whole = with_way_back(line, route.way_back)
@@ -767,6 +870,9 @@ def import_trail(
         same.osm_id = osm_id
         session.flush()
         return import_trail(element, context, session, run)
+    if not route and (whole := _whole_of(element, line, session)):
+        run.other_names.setdefault(whole.id, []).append(name)
+        return None
     if route and not move_sections(route, trail, MAX_SECTION_MOVE_M, session):
         logger.warning(
             f"Kept the old line of {route.name} ({osm_id}): "
@@ -804,7 +910,10 @@ def import_trail(
         route.name = mapped
     else:  # An admin's name stays
         route.map_name = mapped
-        aliases = [a for a in dict.fromkeys([*aliases, mapped]) if a != route.name]
+        aliases = [*aliases, mapped]
+    # Those it had stay. Some are of other entries that were merged into it
+    aliases = [*aliases, *(route.aliases or "").split("\n")]
+    aliases = [a for a in dict.fromkeys(aliases) if a and a != route.name]
     route.aliases = "\n".join(aliases) or None
     route.geometry = from_shape(line, srid=4326)
     route.length_m = trail.length
@@ -863,6 +972,10 @@ def import_trails(
         if element["type"] == "relation" and element["id"] > 0
         for member in element.get("members", [])
     }
+    for element in elements:
+        line = osm_element_to_line(element) if element["id"] < 0 else None
+        if line:
+            run.paths.setdefault(name_key(_name_of(element)), []).append(line)
     left_out = []
     for element in sorted(elements, key=order):
         why = why_left_out(element, on_routes)
@@ -879,6 +992,10 @@ def import_trails(
         if route:
             count += 1
             run.done.add(route.id)
+            if route.id in run.cut:  # Nothing to ask about a part of it
+                lines[route.id] = (route.name, to_shape(route.geometry))
+                session.commit()
+                continue
             line = osm_element_to_line(element)
             if route.way_back:
                 line = with_way_back(line, route.way_back) or line
@@ -936,6 +1053,7 @@ class _Answers:
     # Trails along them to places that nothing else leads to. Only from a file, since
     # the server would have to send every path of a wide area
     to_places: List[Dict[str, Any]] = field(default_factory=list)
+    covered: Optional[BaseGeometry] = None
 
 
 def _from_file(bbox: str) -> Optional[_Answers]:
@@ -961,6 +1079,7 @@ def _from_file(bbox: str) -> Optional[_Answers]:
         source=f"{map_file.name}, from {map_date(map_file) or 'an unknown date'}",
         cut_off=found.cut_off,
         cut_off_areas=found.cut_off_areas if areas is None else [],
+        covered=outline_of(map_file),
     )
 
 
@@ -993,6 +1112,7 @@ def fetch_map_data(bbox: str) -> MapData:
     # Only now, so that the parts of a route we have don't become a trail of their own
     logger.info(f"Trails come from {found.source}.")
     data = MapData(bbox, [], found.context, source=found.source)
+    data.covered = found.covered
     for element in elements:
         if element["type"] == "relation" and element["id"] in found.cut_off:
             name = element.get("tags", {}).get("name", f"route {element['id']}")
@@ -1029,19 +1149,17 @@ def import_map_data(
     if not data.elements:
         return 0
     official = (data.official, data.bbox) if data.official else None
+    run = run or ImportRun()
+    south, west, north, east = (float(value) for value in data.bbox.split(","))
+    run.read = box(west, south, east, north).buffer(EDGE_DEGREES, join_style="mitre")
+    if data.covered is not None:
+        run.read = run.read.intersection(data.covered)
     count = import_trails(
         data.elements, data.context, session, data.network, official, run
     )
     if data.areas is not None:
         set_areas(data.areas, data.bbox, session, data.has_all_areas)
         session.commit()
-    map_file = find_map(data.bbox) if data.bbox else None
-    if map_file:
-        try:
-            set_bike_ins(map_file, data.bbox, session)
-            session.commit()
-        except MapFileError as e:
-            logger.warning(f"Couldn't tell how far the rides to trails are: {e}")
     return count
 
 

@@ -3,11 +3,12 @@
 import logging
 from collections import defaultdict
 from itertools import combinations
+from math import cos, radians
 from typing import Optional
 
 import shapely
 
-from app.services.trail_line import GEOD, geodesic_length
+from app.services.trail_line import GEOD, METERS_PER_DEGREE, geodesic_length
 from app.services.trail_names import have_same_name, name_key, trail_number
 
 logger = logging.getLogger(__name__)
@@ -321,7 +322,7 @@ def named_trails(
             "tags": members[0]["tags"],
             "members": [_member(way) for way in members],
         }
-        for members in _with_other_spellings(groups)
+        for members in _joined_up(groups)
         if sum(geodesic_length(_points(way)) for way in members) >= MIN_TRAIL_M
     ]
 
@@ -351,20 +352,25 @@ def _names_of(ways: list[dict]) -> list[str]:
     return list(dict.fromkeys(name for way in ways for name in _names(way["tags"])))
 
 
-def _with_other_spellings(groups: list[list[dict]]) -> list[list[dict]]:
+def _is_near(a: Line, b: Line) -> bool:
+    """Whether a gap between two lines can be short enough to bridge."""
+    # A degree of longitude is shorter the further north, so the same gap has more
+    reach = MAX_GAP_M / (METERS_PER_DEGREE * cos(radians(a[0][1])))
+    return shapely.dwithin(shapely.LineString(a), shapely.LineString(b), 1.05 * reach)
+
+
+def _joined_up(groups: list[list[dict]]) -> list[list[dict]]:
     """
-    Puts "Stewart" and "Stewart Trail" together where one goes on from the other. Named
-    after the longest. Each group is the ways of one trail, by id.
+    Puts pieces together where one goes on from the other, also if they are spelled
+    another way, as "Stewart" and "Stewart Trail". Named after the longest. Each group is
+    the ways of one trail, by id.
     """
     by_key = defaultdict(list)
     for members in groups:
         by_key[name_key(members[0]["tags"]["name"])].append(members)
     done = []
     for found in by_key.values():
-        if (
-            len({members[0]["tags"]["name"].strip().casefold() for members in found})
-            < 2
-        ):
+        if len(found) < 2:
             done += found
             continue
         pieces = [(join_ways([_points(w) for w in ways]), ways) for ways in found]
@@ -377,7 +383,11 @@ def _with_other_spellings(groups: list[list[dict]]) -> list[list[dict]]:
             while i < len(pieces):
                 other, more = pieces[i]
                 theirs = _names_of(more)
-                whole = is_one_name([*names, *theirs]) and join_pieces(line, other)
+                whole = (
+                    _is_near(line, other)
+                    and is_one_name([*names, *theirs])
+                    and join_pieces(line, other)
+                )
                 if whole:  # Their branches can make another way through the longest
                     by_id = sorted([*ways, *more], key=lambda way: way["id"])
                     every = join_ways([_points(way) for way in by_id])

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Optional
 
-from geoalchemy2.shape import to_shape
+import shapely
 from shapely.geometry import LineString
 from sqlalchemy import Connection, text
 from sqlmodel import Session, SQLModel, func, select
@@ -57,6 +57,8 @@ MIN_LENGTH_CHANGE = 0.05
 MIN_SAME_LINE = 0.9
 # A section that ends this much further along or beside its trail has moved
 MIN_SECTION_MOVE_M = 100.0
+# Trails read at a time. Their lines are most of an import's memory
+BATCH = 1000
 # How many of each to list, unless all names are asked for
 MAX_LISTED = 15
 MAX_LONGEST = 5
@@ -68,7 +70,12 @@ class Trail:
     name: str
     parent_id: Optional[int]
     length_m: float
-    line: LineString
+    # Its line as the database sends it: a line that is ready to use takes much more
+    points: bytes
+
+    @property
+    def line(self) -> LineString:
+        return shapely.from_wkb(self.points)
 
 
 @dataclass
@@ -138,21 +145,26 @@ def _copy(connection: Connection) -> tuple[dict[int, int], dict[int, int]]:
     return ratings, hikes
 
 
-def _trails(session: Session) -> dict[int, Trail]:
+def _trails(
+    session: Session, known: Optional[dict[int, Trail]] = None
+) -> dict[int, Trail]:
+    """Those that are as `known` has them are the same objects, and take no memory."""
     rows = session.exec(
         select(
             CanonicalRoute.id,
             CanonicalRoute.name,
             CanonicalRoute.parent_id,
             CanonicalRoute.length_m,
-            CanonicalRoute.geometry,
-        ).order_by(CanonicalRoute.id)
-    ).all()
-    found = {}
-    for id, name, parent_id, length_m, geometry in rows:
-        line = to_shape(geometry)
-        length_m = length_m or TrailLine.of(line).length
-        found[id] = Trail(id, name, parent_id, length_m, line)
+            func.ST_AsBinary(CanonicalRoute.geometry),
+        )
+        .order_by(CanonicalRoute.id)
+        .execution_options(yield_per=BATCH)
+    )
+    known, found = known or {}, {}
+    for id, name, parent_id, length_m, points in rows:
+        trail = Trail(id, name, parent_id, length_m or 0.0, bytes(points))
+        trail.length_m = length_m or TrailLine.of(trail.line).length
+        found[id] = known[id] if known.get(id) == trail else trail
     return found
 
 
@@ -190,7 +202,7 @@ def preview_import(data: MapData) -> Preview:
             no_climb = _without_climb(before, session)
             session.commit()
             import_map_data(data, session, run)
-            after, asks = _trails(session), _questions(session)
+            after, asks = _trails(session, before), _questions(session)
             return Preview(
                 before=before,
                 after=after,
@@ -217,11 +229,12 @@ def _count(number: int, one: str, many: Optional[str] = None) -> str:
 
 
 def _is_turned(old: Trail, new: Trail) -> bool:
-    return facing(new.line, old.line) is not new.line
+    line = new.line
+    return facing(line, old.line) is not line
 
 
 def _has_another_line(old: Trail, new: Trail) -> bool:
-    if old.line.equals(new.line):
+    if old.points == new.points or old.line.equals(new.line):
         return False
     return shares(old.line, new.line, SAME_PATH_M)[0] < MIN_SAME_LINE
 
