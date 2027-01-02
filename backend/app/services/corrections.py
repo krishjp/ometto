@@ -178,12 +178,15 @@ def _choose(
 ) -> Duplicate:
     """
     Which of two to keep: the one that imports go on with. That is the hiking route
-    somebody mapped, before paths with its name, and those before a single path.
+    somebody mapped, before paths with its name, and those before a single path. Not if
+    it is only a part of those paths.
     """
     if _is_route(short) and not _is_route(long):
-        why = "the hiking route covers less than the paths of its name"
-        if long_share >= SAME_HIKE_SHARE:
-            why = "the hiking route is a little shorter than the paths of its name"
+        if long_share < SAME_HIKE_SHARE:
+            # Whoever mapped it left the rest out, which hikers would miss here too
+            why = "the hiking route covers less than the paths of its name"
+            return Duplicate(long, short, short_share, long_share, "a part of it", why)
+        why = "the hiking route is a little shorter than the paths of its name"
         return Duplicate(short, long, long_share, short_share, "same paths", why)
     found = Duplicate(long, short, short_share, long_share, "a part of it")
     if long_share >= SAME_HIKE_SHARE:

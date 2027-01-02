@@ -135,6 +135,12 @@ def downloaded(monkeypatch):
     ]
     routes = []
     monkeypatch.setattr(osm_files, "paths_named", lambda *_: (paths, routes))
+    monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [])
+    monkeypatch.setattr(
+        osm_files,
+        "hiking_way_ids",
+        lambda _: {way["ref"] for route in routes for way in route["members"]},
+    )
     return paths, routes
 
 
@@ -163,6 +169,12 @@ def test_finds_those_we_have_with_the_other_ways_to_them(session, downloaded):
     assert {r.id for r, _ in found} == {route.id, other.id}
     assert {why for _, why in found} == {"one-way for bikes"}
     assert known.is_inactive is None and route.is_inactive is None
+
+
+def test_finds_the_ways_to_a_trail_that_an_import_hid(session, downloaded):
+    add(session, osm_id=-901, is_inactive=True)
+    other = add(session, "Canyon Trail via Mill Road", [(6.02, 50.0), *LINE])
+    assert hiding.bikes_and_skis(session) == [(other, "one-way for bikes")]
 
 
 def test_puts_trails_together_as_imports_do(session, downloaded):
@@ -268,3 +280,62 @@ def test_all_paths_of_a_park_in_one_route_are_hidden(session):
     # A hike with side paths, and a park's only path
     assert why("Laurel Highlands Hiking Trail", *paths) is None
     assert why("Dog Mountain Trails", paths[0], paths[2]) is None
+
+
+def test_finds_numbered_roads_and_ways_to_campsites(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [
+        path(LINE, 901, "9023-310", highway="track"),
+        path(FAR, 950, "Mill Road", highway="track", motor_vehicle="yes"),
+    ]
+    road = add(session, "9023-310", osm_id=-901)
+    # Roads with a name are for a person to judge, and numbered paths are walks
+    add(session, "Mill Road", FAR, osm_id=-950)
+    assert hiding.roads_and_networks(session) == [(road, "is a road or vehicle route")]
+    paths[0]["tags"]["highway"] = "path"
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_finds_all_paths_of_a_park_in_one_route(session, downloaded, monkeypatch):
+    arms = [[(-120, 40), end] for end in ((-119.98, 40), (-120, 40.02))]
+    arms += [[(-120, 40), end] for end in ((-120.02, 40), (-120, 39.98))]
+    paths = [member(arm, id=id) for id, arm in enumerate(arms, 1)]
+    element = trail(*paths, id=77, name="Ohiopyle Hiking")
+    monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [element])
+    network = add(session, "Ohiopyle Hiking", arms[0], osm_id=77)
+    assert hiding.roads_and_networks(session) == [(network, "a network of paths")]
+    network.is_inactive = False
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_finds_a_numbered_road_imported_as_a_single_way(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(LINE, 901, "9023-310", highway="track")]
+    road = add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == [(road, "is a road or vehicle route")]
+
+
+def test_a_route_with_the_number_of_a_way_elsewhere_stays(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(FAR, 901, "9023-310", highway="track")]
+    add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_a_route_elsewhere_isnt_a_network_with_its_number(
+    session, downloaded, monkeypatch
+):
+    arms = [[(-120, 40), end] for end in ((-119.98, 40), (-120, 40.02))]
+    arms += [[(-120, 40), end] for end in ((-120.02, 40), (-120, 39.98))]
+    paths = [member(arm, id=id) for id, arm in enumerate(arms, 1)]
+    element = trail(*paths, id=77, name="Ohiopyle Hiking")
+    monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [element])
+    add(session, "Mill Road", FAR, osm_id=77)
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_a_way_with_one_point_left_is_passed_over(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(LINE[:1], 901, "9023-310", highway="track")]
+    add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == []

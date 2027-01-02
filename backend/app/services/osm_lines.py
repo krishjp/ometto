@@ -71,6 +71,8 @@ def _join_in_order(ways: list[Line]) -> Optional[Line]:
     """
     The common case: members listed in walking order, some of them reversed. Not if one
     starts from a place the line has passed: going back there from its end isn't a gap.
+    Nor if one goes back over the line, as where two ways are mapped on top of each other:
+    nobody walks that stretch three times.
     """
     if len(ways) == 1:
         return list(ways[0])
@@ -82,6 +84,11 @@ def _join_in_order(ways: list[Line]) -> Optional[Line]:
                 break
             way = way if to_start <= to_end else way[::-1]
             if way[0] != line[-1] and way[0] in passed:
+                break
+            # Bridging a gap only to walk straight back over it isn't going on
+            if way[0] != line[-1] and len(way) > 1 and way[1] == line[-1]:
+                break
+            if len(line) > 1 and way[0] == line[-1] and way[1] == line[-2]:
                 break
             passed.update(way)
             line.extend(way[1:] if way[0] == line[-1] else way)

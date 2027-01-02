@@ -4,6 +4,7 @@ stay. Imports hide new ones themselves, and leave alone those that were shown he
 
     python -m app.inactive_trails --dry-run     by name, such as "(Abandoned)"
     python -m app.inactive_trails --bikes-and-skis --dry-run     by the downloaded maps
+    python -m app.inactive_trails --roads-and-networks --dry-run     the same
     python -m app.inactive_trails --hide 123
     python -m app.inactive_trails --show 456
 """
@@ -14,7 +15,7 @@ from sqlmodel import Session, select
 
 from app.core.db import engine
 from app.models.models import CanonicalRoute
-from app.services.hiding import bikes_and_skis
+from app.services.hiding import bikes_and_skis, roads_and_networks
 from app.services.trail_rules import is_inactive_name
 
 
@@ -41,6 +42,11 @@ def main() -> None:
         action="store_true",
         help="Hide those that the downloaded maps say are for bikes, skis or staff",
     )
+    parser.add_argument(
+        "--roads-and-networks",
+        action="store_true",
+        help="Hide numbered roads, ways to campsites and all paths of a park in one",
+    )
     parser.add_argument("--hide", type=int, nargs="+", help="Ids of trails to hide")
     parser.add_argument("--show", type=int, nargs="+", help="Ids of trails to show")
     args = parser.parse_args()
@@ -55,8 +61,9 @@ def main() -> None:
                     route.is_inactive = is_inactive
                     session.add(route)
                     print(f"{'Hid' if is_inactive else 'Shown'}: {route.name}")
-        elif args.bikes_and_skis:
-            found = bikes_and_skis(session)
+        elif args.bikes_and_skis or args.roads_and_networks:
+            find = bikes_and_skis if args.bikes_and_skis else roads_and_networks
+            found = find(session)
             for route, why in found:
                 print(f"{route.id} | {route.name} | {route.region or ''} | {why}")
                 if not args.dry_run:

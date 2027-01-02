@@ -385,3 +385,11 @@ def test_a_full_hike_of_another_number_is_not_one_to_a_short_path(session, add):
     full = add("Peak Trail #2 via Road", [(-123.8, 47.995), *last])
     assert [entry.id for entry in find_stubs(session, [])] == [stub.id]
     assert not hidden(session, full)
+
+
+def test_a_route_that_covers_half_of_its_trail_is_the_one_to_drop(session, add):
+    half = add("Mount Storm King Trail", SUMMIT[: len(SUMMIT) // 2 + 1], osm_id=18016850)
+    whole = add("Mount Storm King Trail", osm_id=-243355777)
+    (found,) = find_duplicates(session)
+    assert (found.keep.id, found.drop.id) == (whole.id, half.id)
+    assert "covers less" in found.doubt  # Still for a person to decide

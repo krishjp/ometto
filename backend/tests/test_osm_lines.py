@@ -52,6 +52,12 @@ def test_the_line_never_jumps_back_to_a_branch():
     assert line in (W(0, 5, 9.5, (9.5, 20)), W((9.5, 20), 9.5, 5, 0))
 
 
+def test_the_line_never_goes_back_over_itself():
+    # The second way is mapped on top of the end of the first
+    line = join_ways([W(0, 5, 9, 10), W(10, 9), W(10, 15)])
+    assert line in (W(0, 5, 9, 10, 15), W(15, 10, 9, 5, 0))
+
+
 def test_only_main_members_count():
     def member(way, role="", kind="way"):
         points = [{"lon": x, "lat": y} for x, y in way]
@@ -246,3 +252,9 @@ def test_a_joined_trail_keeps_the_numbers_of_its_pieces():
     (trail,) = named_trails(ways, [])
     assert trail["tags"]["name"] == "Creek Trail"
     assert trail["tags"]["alt_name"] == "Old Road;Creek Trail #1;Creek"
+
+
+def test_a_gap_isnt_bridged_to_walk_straight_back():
+    a, b, c = (10.0, 50.0), (10.005, 50.0), (10.0, 50.00045)
+    line = join_ways([[a, b], [b, a, c]])
+    assert line[0] != line[-1]
