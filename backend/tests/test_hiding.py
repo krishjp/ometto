@@ -136,6 +136,11 @@ def downloaded(monkeypatch):
     routes = []
     monkeypatch.setattr(osm_files, "paths_named", lambda *_: (paths, routes))
     monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [])
+    monkeypatch.setattr(
+        osm_files,
+        "hiking_way_ids",
+        lambda _: {way["ref"] for route in routes for way in route["members"]},
+    )
     return paths, routes
 
 
@@ -301,3 +306,10 @@ def test_finds_all_paths_of_a_park_in_one_route(session, downloaded, monkeypatch
     assert hiding.roads_and_networks(session) == [(network, "a network of paths")]
     network.is_inactive = False
     assert hiding.roads_and_networks(session) == []
+
+
+def test_finds_a_numbered_road_imported_as_a_single_way(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(LINE, 901, "9023-310", highway="track")]
+    road = add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == [(road, "is a road or vehicle route")]

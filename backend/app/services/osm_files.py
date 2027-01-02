@@ -209,6 +209,17 @@ def map_date(map_file: Path) -> Optional[datetime]:
     return datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ") if at else None
 
 
+def hiking_way_ids(path: Path) -> set[int]:
+    """The ids of the ways that hiking routes use, also routes without a name."""
+    return {
+        member.ref
+        for relation in osmium.FileProcessor(str(path), osmium.osm.RELATION)
+        if relation.tags.get("route") == "hiking"
+        for member in relation.members
+        if member.type == "w"
+    }
+
+
 def paths_named(
     path: Path, names: Collection[str]
 ) -> tuple[List[Element], List[Element]]:

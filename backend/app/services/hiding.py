@@ -95,38 +95,29 @@ def roads_and_networks(session: Session) -> list[tuple[CanonicalRoute, str]]:
     the ways to campsites, and the routes that are every path of a park. Roads with a name
     aren't among them, since people do hike some of those.
     """
-    found = _by_the_maps(session, is_numbered_or_campsite, why_left_out)
-    routes = session.exec(
-        select(CanonicalRoute).where(
-            CanonicalRoute.parent_id.is_(None),
-            CanonicalRoute.is_inactive.is_(None),
-            CanonicalRoute.osm_id > 0,
-        )
-        .options(defer(CanonicalRoute.geometry))
-    ).all()
-    by_id = {route.osm_id: route for route in routes}
-    for map_file in sorted(osm_files.MAPS.glob(f"*{osm_files.MAP_SUFFIX}")):
-        for element in osm_files.hiking_routes(map_file):
-            route = by_id.pop(element["id"], None)
-            why = route and why_not_a_walk(element)
-            if why and not is_liked(route, session):
-                found.append((route, why))
-    return found
+    return _by_the_maps(
+        session, is_numbered_or_campsite, why_left_out, mapped_hikes=True
+    )
 
 
 def _by_the_maps(
-    session: Session, is_wanted: Callable[[str], bool], rule: Rule
+    session: Session,
+    is_wanted: Callable[[str], bool],
+    rule: Rule,
+    mapped_hikes: bool = False,
 ) -> list[tuple[CanonicalRoute, str]]:
     """
-    Trails put together from paths, by a rule, whose name `is_wanted`. Also the ways to
-    those hidden already, which an import that hides a trail leaves as they are.
+    Trails put together from paths, or from one, by a rule, whose name `is_wanted`. Also
+    the ways to those hidden already, which an import that hides a trail leaves as they
+    are. `mapped_hikes` also looks at the hiking routes somebody mapped.
     """
     routes = session.exec(
         select(CanonicalRoute).where(
             CanonicalRoute.parent_id.is_(None),
             or_(
                 CanonicalRoute.is_inactive.is_(None),
-                CanonicalRoute.is_inactive.is_(True) & (CanonicalRoute.osm_id < 0),
+                CanonicalRoute.is_inactive.is_(True)
+                & CanonicalRoute.osm_id.is_not(None),
             ),
         )
         # All lines at once take too much memory. Few are needed
@@ -141,13 +132,22 @@ def _by_the_maps(
                 by_id[route.osm_id] = route
         elif route.id not in official:
             copies[_name(route)].append(route)
-    # Only those put together from paths of one name: others were mapped as a hike
-    names = {_name(route) for osm_id, route in by_id.items() if osm_id < 0}
+    # Paths of one name, and single paths. A positive number can also be a route's
+    names = {_name(route) for route in by_id.values()}
     found: Dict[int, tuple[CanonicalRoute, str]] = {}
     walks: set[int] = set()
     for map_file in sorted(osm_files.MAPS.glob(f"*{osm_files.MAP_SUFFIX}")):
         ways, relations = osm_files.paths_named(map_file, names)
-        on_routes = {way["ref"] for route in relations for way in route["members"]}
+        on_routes = osm_files.hiking_way_ids(map_file)
+        for way in ways:
+            route = by_id.get(way["id"])
+            if not route or route.id in found:
+                continue
+            if _name(route) != way["tags"]["name"].strip().casefold():
+                continue
+            why = rule(way, on_routes)
+            if why and (route.is_inactive or not is_liked(route, session)):
+                found[route.id] = (route, why)
         for trail in named_trails(ways, relations):
             why = rule(trail, on_routes)
             # Its number changes when a path is added that has a lower one
@@ -160,6 +160,13 @@ def _by_the_maps(
                         found[route.id] = (route, why)
     # Two files each have a part of a trail that crosses a border
     found = {id: hidden for id, hidden in found.items() if id not in walks}
+    if mapped_hikes:
+        for map_file in sorted(osm_files.MAPS.glob(f"*{osm_files.MAP_SUFFIX}")):
+            for element in osm_files.hiking_routes(map_file):
+                route = by_id.get(element["id"])
+                why = route and why_not_a_walk(element)
+                if why and (route.is_inactive or not is_liked(route, session)):
+                    found[route.id] = (route, why)
     for route, why in list(found.values()):
         for copy in _other_ways_to(route, copies[_name(route)]):
             if not is_liked(copy, session):

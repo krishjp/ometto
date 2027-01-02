@@ -85,6 +85,9 @@ def _join_in_order(ways: list[Line]) -> Optional[Line]:
             way = way if to_start <= to_end else way[::-1]
             if way[0] != line[-1] and way[0] in passed:
                 break
+            # Bridging a gap only to walk straight back over it isn't going on
+            if way[0] != line[-1] and len(way) > 1 and way[1] == line[-1]:
+                break
             if len(line) > 1 and way[0] == line[-1] and way[1] == line[-2]:
                 break
             passed.update(way)

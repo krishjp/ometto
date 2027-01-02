@@ -252,3 +252,9 @@ def test_a_joined_trail_keeps_the_numbers_of_its_pieces():
     (trail,) = named_trails(ways, [])
     assert trail["tags"]["name"] == "Creek Trail"
     assert trail["tags"]["alt_name"] == "Old Road;Creek Trail #1;Creek"
+
+
+def test_a_gap_isnt_bridged_to_walk_straight_back():
+    a, b, c = (10.0, 50.0), (10.005, 50.0), (10.0, 50.00045)
+    line = join_ways([[a, b], [b, a, c]])
+    assert line[0] != line[-1]
