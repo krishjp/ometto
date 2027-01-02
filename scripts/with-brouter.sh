@@ -29,12 +29,14 @@ if curl -s -o /dev/null "http://127.0.0.1:$PORT/"; then
   echo "Port $PORT is already in use" >&2
   exit 1
 fi
+PEAK=$(mktemp)
+trap 'rm -f "$PEAK"' EXIT
 # Only this machine can reach it; Docker Desktop's host.docker.internal does too
 java -Xmx128M -Xss1M -cp "$APP/brouter-$VERSION-all.jar" btools.server.RouteServer \
   "$B/segments4" "$APP/profiles2" "$B/customprofiles" "$PORT" 1 127.0.0.1 \
   > "$B/server.log" 2>&1 &
 SERVER=$!
-PEAK=$(mktemp)
+trap 'kill "$SERVER" 2>/dev/null || true; rm -f "$PEAK"' EXIT
 (
   most=0
   while kb=$(ps -o rss= -p "$SERVER"); do
@@ -42,7 +44,6 @@ PEAK=$(mktemp)
     sleep 1
   done
 ) &
-trap 'kill "$SERVER" 2>/dev/null || true; rm -f "$PEAK"' EXIT
 
 up=
 for _ in $(seq 30); do

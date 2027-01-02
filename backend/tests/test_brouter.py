@@ -80,3 +80,21 @@ def test_an_opinion_stands_until_the_line_is_redrawn(answers):
     assert brouter.is_current(kept, LINE)
     assert not brouter.is_current(kept, LineString([(-117.65, 34.27), (-117.6, 34.3)]))
     assert not brouter.is_current(None, LINE)
+
+
+def test_a_failed_request_is_not_no_way(monkeypatch, answers):
+    def unanswered(points):
+        raise brouter.Unanswered
+
+    monkeypatch.setattr(brouter, "length_m", unanswered)
+    assert brouter.doubts(LINE) is None
+    assert brouter.opinion(LINE) is None
+
+
+def test_a_line_too_long_to_ask_about_is_not_checked(answers):
+    assert brouter.opinion(LineString([(-117.65, 34.0), (-117.65, 35.0)])) is None
+
+
+def test_a_way_to_a_place_is_remembered_as_one(answers):
+    answers.update(along=LENGTH, own=LENGTH)
+    assert brouter.opinion(LINE, to_place=True)["to_place"] is True
