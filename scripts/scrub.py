@@ -50,7 +50,7 @@ COLUMNS = {
     "canonical_routes": "id osm_id name geometry difficulty_rating rating_score "
     "rating_mu rating_sigma description images aliases length_m parent_id start_m "
     "end_m area map_name description_source town region shape way_back is_inactive "
-    "article_views",
+    "article_views sac_scale bike_in_m second_opinion",
     "blocks": "blocker_id blocked_id created_at",
     "data_exports": "user_id requested_at ready_at failed data",
     "email_logins": "id email token_hash code_hash code_attempts created_at "

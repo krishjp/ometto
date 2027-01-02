@@ -76,6 +76,12 @@ def is_vehicle_name(name: str, ref: str = "") -> bool:
     return bool(ROADS.search(words) or FOREST_ROAD.search(f"{name} {ref}"))
 
 
+def is_numbered_or_campsite(name: str) -> bool:
+    """Whether a name is only a road's number, or that of the way to a tent."""
+    name = name.strip()
+    return bool(ROAD_NUMBER.fullmatch(name) or CAMPSITE.fullmatch(name))
+
+
 def _is_for_vehicles(tags: Dict[str, str]) -> bool:
     """
     Whether a way is a road that nothing says is for hikers: vehicles are allowed, or it

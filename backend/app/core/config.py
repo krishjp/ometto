@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 1 week
 
+    # A BRouter server that imports ask for a second opinion: see services/brouter.py
+    BROUTER_URL: Optional[str] = None
+
     # Fakes Strava for local development. Anyone can log in as the mock hiker, so
     # never turn this on in production.
     STRAVA_MOCK: bool = False
