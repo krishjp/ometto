@@ -66,6 +66,7 @@ def test_no_server_is_told_apart_from_no_way(monkeypatch):
 
 def test_a_server_without_the_square_is_not_a_fault_in_the_line(monkeypatch):
     class Answer:
+        status_code = 200
         text = "datafile W120_N30.rd5 not found\n"
 
     monkeypatch.setattr(brouter.requests, "get", lambda *args, **kwargs: Answer())
