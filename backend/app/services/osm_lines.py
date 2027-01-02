@@ -355,7 +355,8 @@ def _names_of(ways: list[dict]) -> list[str]:
 def _is_near(a: Line, b: Line) -> bool:
     """Whether a gap between two lines can be short enough to bridge."""
     # A degree of longitude is shorter the further north, so the same gap has more
-    reach = MAX_GAP_M / (METERS_PER_DEGREE * cos(radians(a[0][1])))
+    latitude = max(abs(point[1]) for point in (*a, *b))
+    reach = MAX_GAP_M / (METERS_PER_DEGREE * cos(radians(latitude)))
     return shapely.dwithin(shapely.LineString(a), shapely.LineString(b), 1.05 * reach)
 
 

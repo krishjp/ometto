@@ -148,3 +148,31 @@ def test_a_joined_loop_stays_while_its_halves_are_mapped(session):
     assert again(halves) == 5
     # The other half is gone from the map
     assert again(halves[:1]) == 3
+
+
+def test_a_path_with_another_number_isnt_a_piece_of_a_trail(session):
+    left = [(6.0, 50.0), (5.99, 50.01), (6.0, 50.02)]
+    right = [(6.0, 50.0), (6.01, 50.01), (6.0, 50.02)]
+    first = way(7, "Creek Trail #1", left)
+    osm.import_trails(named_trails([first], []), None, session)
+    trail = session.exec(select(CanonicalRoute)).one()
+    trail.geometry = from_shape(LineString([*left, *right[::-1][1:]]), 4326)
+    trail.length_m = 2 * trail.length_m
+    session.commit()
+
+    ways = [first, way(8, "Creek Trail #2", right)]
+    elements = [e for w in ways for e in named_trails([w], [])]
+    osm.import_trails(elements, None, session)
+    session.expire_all()
+    query = select(CanonicalRoute).where(CanonicalRoute.osm_id == -7)
+    assert len(to_shape(session.exec(query).one().geometry).coords) == 3
+
+
+def test_a_piece_brings_its_other_names(session):
+    whole = named_trails([way(7, "Coast Ridge Road", WHOLE)], [])
+    osm.import_trails(whole, None, session)
+    piece = named_trails([way(9, "Coast Ridge Road", WHOLE[:3])], [])
+    piece[0]["tags"] = {**piece[0]["tags"], "alt_name": "Old Coast Road"}
+    osm.import_trails(piece, None, session)
+    trail = session.exec(select(CanonicalRoute)).one()
+    assert trail.aliases == "Old Coast Road"

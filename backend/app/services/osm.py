@@ -186,7 +186,7 @@ class ImportRun:
     places: Optional[Places] = None
     read: Optional[BaseGeometry] = None
     cut: set[int] = field(default_factory=set)
-    paths: Dict[str, List[LineString]] = field(default_factory=dict)
+    paths: Dict[str, List[tuple[str, LineString]]] = field(default_factory=dict)
     done: set[int] = field(default_factory=set)
     other_names: Dict[int, List[str]] = field(default_factory=dict)
     left_out: List[tuple[str, str, Optional[int]]] = field(default_factory=list)
@@ -616,6 +616,15 @@ def _whole_of(
     return None
 
 
+def _keep_names(
+    element: Dict[str, Any], route: CanonicalRoute, run: ImportRun
+) -> None:
+    """The names of an element that a trail takes in without taking its line."""
+    name = _name_of(element)
+    names = [name, *_aliases(element.get("tags", {}), name)]
+    run.other_names.setdefault(route.id, []).extend(names)
+
+
 def _name_of(element: Dict[str, Any]) -> str:
     tags = element.get("tags", {})
     return tags.get("name") or tags.get("ref") or f"Unnamed Trail {element['id']}"
@@ -758,7 +767,13 @@ def _is_rest_mapped(
     """
     ours = to_shape(route.geometry)
     _, reach_m = SAME_NAME_OVERLAP
-    others = run.paths.get(name_key(_name_of(element)), [])
+    # A key leaves out numbers, and "Creek Trail #2" is not a piece of "#1"
+    name = _name_of(element)
+    others = [
+        other
+        for other_name, other in run.paths.get(name_key(name), [])
+        if have_same_name(other_name, name)
+    ]
     if len(others) < 2 or geodesic_length(line.coords) >= route.length_m:
         return False
     if shares(line, ours, reach_m)[0] < PIECE_SHARE:
@@ -817,11 +832,13 @@ def import_trail(
             logger.info(f"Kept the line of {name} ({osm_id}), which goes on elsewhere.")
             run.unchanged[route.id] = "it goes on past the area, so it kept its line"
             run.cut.add(route.id)
+            _keep_names(element, route, run)
             return route
         if _is_rest_mapped(element, line, route, run):
             logger.info(f"Kept the line of {name} ({osm_id}), joined from pieces.")
             run.unchanged[route.id] = "its pieces were joined, so it kept its line"
             run.cut.add(route.id)
+            _keep_names(element, route, run)
             return route
     line = used_line(route, session) or line
     if route and route.way_back:
@@ -871,7 +888,7 @@ def import_trail(
         session.flush()
         return import_trail(element, context, session, run)
     if not route and (whole := _whole_of(element, line, session)):
-        run.other_names.setdefault(whole.id, []).append(name)
+        _keep_names(element, whole, run)
         return None
     if route and not move_sections(route, trail, MAX_SECTION_MOVE_M, session):
         logger.warning(
@@ -974,8 +991,10 @@ def import_trails(
     }
     for element in elements:
         line = osm_element_to_line(element) if element["id"] < 0 else None
-        if line:
-            run.paths.setdefault(name_key(_name_of(element)), []).append(line)
+        # A closed path isn't a piece that a trail can go on along
+        if line and why_left_out(element, on_routes) != CLOSED:
+            name = _name_of(element)
+            run.paths.setdefault(name_key(name), []).append((name, line))
     left_out = []
     for element in sorted(elements, key=order):
         why = why_left_out(element, on_routes)
