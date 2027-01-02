@@ -52,6 +52,12 @@ def test_the_line_never_jumps_back_to_a_branch():
     assert line in (W(0, 5, 9.5, (9.5, 20)), W((9.5, 20), 9.5, 5, 0))
 
 
+def test_the_line_never_goes_back_over_itself():
+    # The second way is mapped on top of the end of the first
+    line = join_ways([W(0, 5, 9, 10), W(10, 9), W(10, 15)])
+    assert line in (W(0, 5, 9, 10, 15), W(15, 10, 9, 5, 0))
+
+
 def test_only_main_members_count():
     def member(way, role="", kind="way"):
         points = [{"lon": x, "lat": y} for x, y in way]
