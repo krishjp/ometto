@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ometto",
     "slug": "ometto",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -14,7 +14,7 @@
       "icon": "./assets/Ometto.icon",
       "bundleIdentifier": "com.krishjp.cairn",
       "appleTeamId": "75BH58368Y",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "config": { "usesNonExemptEncryption": false }
     },
     "android": {
