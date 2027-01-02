@@ -15,3 +15,6 @@ backend/venv/
 .pytest_cache
 .ruff_cache
 backend/map_data/
+
+# Throwaway scripts kept on this machine
+.local-scripts/

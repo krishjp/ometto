@@ -29,6 +29,7 @@ def test_every_source_is_a_step():
         "article views",
         "towns and states",
         "climbs",
+        "second opinion",
         "notices",
         "closures",
     ]

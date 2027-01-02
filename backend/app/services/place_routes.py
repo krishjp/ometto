@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import osmium
 import shapely
@@ -127,7 +128,7 @@ def find_routes(map_file: Path, bbox: str, session: Session) -> list[Found]:
         rows = session.exec(
             select(CanonicalRoute.geometry).where(
                 CanonicalRoute.parent_id.is_(None),
-                # Hidden ones count too, so that one hidden isn't added again
+                # Hidden ones count too, so that one hidden isn't added again.
                 func.ST_Intersects(
                     CanonicalRoute.geometry, func.ST_MakeEnvelope(*around, 4326)
                 ),
@@ -170,7 +171,7 @@ def find_routes(map_file: Path, bbox: str, session: Session) -> list[Found]:
     return found
 
 
-def save(new: Found, session: Session) -> None:
+def save(new: Found, session: Session, opinion: Optional[dict] = None) -> None:
     line = LineString(new.route.points)
     length = TrailLine.of(line).length
     added = CanonicalRoute(
@@ -179,6 +180,7 @@ def save(new: Found, session: Session) -> None:
         length_m=length,
         bike_in_m=round(new.route.ride_m) if new.route.ride_m else None,
         rating_sigma=settings.RANKING_INITIAL_SIGMA,
+        second_opinion=opinion,
     )
     session.add(added)
     session.flush()
