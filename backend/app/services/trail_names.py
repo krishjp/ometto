@@ -105,3 +105,7 @@ def name_key(name: str) -> str:
 def is_loop_name(name: str) -> bool:
     """Whether a trail is called a loop, and not only a way to one."""
     return bool(LOOP.search(name)) and not NOT_THE_LOOP.search(name)
+
+
+# An entry the map gives no name, and the hikes put together from one
+UNNAMED = r"^[Uu]nnamed [Tt]rail( [0-9]+)?( (via|from) .*)?$"

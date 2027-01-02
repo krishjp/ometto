@@ -30,6 +30,11 @@ def is_liked(route: CanonicalRoute, session: Session) -> bool:
     """
     if route.images or route.article_views or route.description_source:
         return True
+    return is_used(route, session)
+
+
+def is_used(route: CanonicalRoute, session: Session) -> bool:
+    """Whether somebody hiked, rated or saved a trail or a part of it."""
     whole_or_part = select(CanonicalRoute.id).where(
         or_(CanonicalRoute.id == route.id, CanonicalRoute.parent_id == route.id)
     )

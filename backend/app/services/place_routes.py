@@ -16,13 +16,14 @@ import osmium
 import shapely
 from geoalchemy2.shape import from_shape, to_shape
 from shapely.geometry import LineString, Point
-from sqlmodel import Session, func, select
+from sqlmodel import Session, and_, func, select
 
 from app.core.config import settings
 from app.models.models import CanonicalRoute, TrailPoint
 from app.services import osm_files, router
 from app.services.place_hikes import Goal, _goals
 from app.services.trail_line import SAME_PATH_M, TrailLine, in_metres
+from app.services.trail_names import UNNAMED
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,12 @@ def find_routes(map_file: Path, bbox: str, session: Session) -> list[Found]:
         rows = session.exec(
             select(CanonicalRoute.geometry).where(
                 CanonicalRoute.parent_id.is_(None),
-                # Hidden ones count too, so that one hidden isn't added again.
+                # Hidden ones count too, so that one hidden isn't added again. Not
+                # those hidden for having no name: a way to a place may take them
+                ~and_(
+                    CanonicalRoute.is_inactive.is_(True),
+                    CanonicalRoute.name.op("~")(UNNAMED),
+                ),
                 func.ST_Intersects(
                     CanonicalRoute.geometry, func.ST_MakeEnvelope(*around, 4326)
                 ),
