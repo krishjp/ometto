@@ -11,8 +11,11 @@ import argparse
 import logging
 import sys
 
+from shapely.geometry import LineString
 from sqlmodel import Session
 
+from app.core.config import settings
+from app.services import brouter
 from app.services.osm_files import find_map
 from app.services.place_routes import find_routes, save
 from app.services.trail_lock import TrailsBusy, changing_trails
@@ -25,6 +28,8 @@ def add_routes(session: Session, bbox: str, dry_run: bool = False) -> int:
     if not map_file:
         sys.exit(f"No map file for {bbox}")
     found = find_routes(map_file, bbox, session)
+    if not settings.BROUTER_URL:
+        print("Not checked: run this through scripts/with-brouter.sh")
     for new in found:
         ride = new.route.ride_m
         bike = f", {ride / METERS_PER_MILE:.1f} mi bike in" if ride else ""
@@ -33,8 +38,20 @@ def add_routes(session: Session, bbox: str, dry_run: bool = False) -> int:
             f"{new.name} | {new.route.walk_m / METERS_PER_MILE:.1f} mi{bike} | "
             f"{lat:.4f},{lon:.4f}"
         )
+        # Kept without an answer too, so that a later check compares it like this
+        unasked = opinion = {"to_place": True}
+        if settings.BROUTER_URL:
+            try:
+                opinion = brouter.opinion(LineString(new.route.points), True)
+                if opinion is None:
+                    print("  Not checked: BRouter didn't answer for it")
+                    opinion = unasked
+                for doubt in opinion.get("doubts", []):
+                    print(f"  ? {doubt}")
+            except brouter.Unreachable as e:
+                print(f"  Not checked: {e}")
         if not dry_run:
-            save(new, session)
+            save(new, session, opinion)
     if not dry_run:
         session.commit()
     return len(found)
