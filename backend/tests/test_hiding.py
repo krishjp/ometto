@@ -313,3 +313,10 @@ def test_finds_a_numbered_road_imported_as_a_single_way(session, downloaded):
     paths[:] = [path(LINE, 901, "9023-310", highway="track")]
     road = add(session, "9023-310", osm_id=901)
     assert hiding.roads_and_networks(session) == [(road, "is a road or vehicle route")]
+
+
+def test_a_route_with_the_number_of_a_way_elsewhere_stays(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(FAR, 901, "9023-310", highway="track")]
+    add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == []

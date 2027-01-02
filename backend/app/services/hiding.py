@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any, Dict, Iterator, Optional
 
 from geoalchemy2.shape import to_shape
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point
 from sqlalchemy.orm import defer
 from sqlmodel import Session, or_, select
 
@@ -100,6 +100,13 @@ def roads_and_networks(session: Session) -> list[tuple[CanonicalRoute, str]]:
     )
 
 
+def _runs_along(route: CanonicalRoute, way: Dict[str, Any]) -> bool:
+    """Whether a trail goes along most of a way."""
+    line = LineString([(p["lon"], p["lat"]) for p in way["geometry"]])
+    apart = line.difference(to_shape(route.geometry).buffer(SAME_PLACE)).length
+    return apart <= MOST_OF_TRAIL * line.length
+
+
 def _by_the_maps(
     session: Session,
     is_wanted: Callable[[str], bool],
@@ -146,6 +153,9 @@ def _by_the_maps(
             if not route or route.id in found:
                 continue
             if _name(route) != way["tags"]["name"].strip().casefold():
+                continue
+            # A hiking route can have the same number as a way somewhere else
+            if not _runs_along(route, way):
                 continue
             why = rule(way, on_routes)
             if why and (route.is_inactive or not is_liked(route, session)):
