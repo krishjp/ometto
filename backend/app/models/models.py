@@ -313,6 +313,11 @@ class CanonicalRoute(SQLModel, table=True):
     osm_id: Optional[int] = Field(
         default=None, sa_column=Column(BigInteger, unique=True, nullable=True)
     )
+    # What a second router doubts of the line: {"line": which line it was, "doubts":
+    # [text]}. None is for not asked. Not shown to hikers. See services.brouter.
+    second_opinion: Optional[dict] = Field(
+        default=None, sa_column=Column(JSON(none_as_null=True), nullable=True)
+    )
     name: str = Field(sa_column=Column(Text, nullable=False))
     # Set when an admin has renamed a trail: what it would be called otherwise, which
     # imports know it by. They leave its name alone.

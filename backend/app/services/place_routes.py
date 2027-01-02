@@ -10,18 +10,20 @@ from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 
 import osmium
 import shapely
 from geoalchemy2.shape import from_shape, to_shape
 from shapely.geometry import LineString, Point
-from sqlmodel import Session, func, select
+from sqlmodel import Session, and_, func, select
 
 from app.core.config import settings
 from app.models.models import CanonicalRoute, TrailPoint
 from app.services import osm_files, router
 from app.services.place_hikes import Goal, _goals
 from app.services.trail_line import SAME_PATH_M, TrailLine, in_metres
+from app.services.trail_names import UNNAMED
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +129,12 @@ def find_routes(map_file: Path, bbox: str, session: Session) -> list[Found]:
         rows = session.exec(
             select(CanonicalRoute.geometry).where(
                 CanonicalRoute.parent_id.is_(None),
-                # Hidden ones count too, so that one hidden isn't added again
+                # Hidden ones count too, so that one hidden isn't added again. Not
+                # those hidden for having no name: a way to a place may take them
+                ~and_(
+                    CanonicalRoute.is_inactive.is_(True),
+                    CanonicalRoute.name.op("~")(UNNAMED),
+                ),
                 func.ST_Intersects(
                     CanonicalRoute.geometry, func.ST_MakeEnvelope(*around, 4326)
                 ),
@@ -170,7 +177,7 @@ def find_routes(map_file: Path, bbox: str, session: Session) -> list[Found]:
     return found
 
 
-def save(new: Found, session: Session) -> None:
+def save(new: Found, session: Session, opinion: Optional[dict] = None) -> None:
     line = LineString(new.route.points)
     length = TrailLine.of(line).length
     added = CanonicalRoute(
@@ -179,6 +186,7 @@ def save(new: Found, session: Session) -> None:
         length_m=length,
         bike_in_m=round(new.route.ride_m) if new.route.ride_m else None,
         rating_sigma=settings.RANKING_INITIAL_SIGMA,
+        second_opinion=opinion,
     )
     session.add(added)
     session.flush()
