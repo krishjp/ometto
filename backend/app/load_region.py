@@ -28,6 +28,7 @@ from app.core.db import engine
 from app.enrich_routes import enrich
 from app.get_map import get_map
 from app.load_notices import STARTER_FILE, load_notices
+from app.name_unnamed import name_unnamed
 from app.models.models import CanonicalRoute, TrailElevation
 from app.seed_osm import preview
 from app.services.loops import UNREAD, close_loops
@@ -66,6 +67,11 @@ def steps(bbox: str, map_region: str | None) -> list[tuple[str, Callable]]:
         ("article views", with_session(lambda s: add_article_views(s, only_new=True))),
         ("towns and states", with_session(add_places)),
         ("climbs", with_session(add_elevation)),
+        # Shown only if they reach a place, and then named after it
+        (
+            "unnamed trails",
+            with_session(lambda s: name_unnamed(s, bbox) and None),
+        ),
         # Lines BRouter can't walk are kept as doubts with the trail
         ("second opinion", with_session(second_opinion)),
         (
