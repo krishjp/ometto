@@ -102,7 +102,10 @@ def roads_and_networks(session: Session) -> list[tuple[CanonicalRoute, str]]:
 
 def _runs_along(route: CanonicalRoute, way: Dict[str, Any]) -> bool:
     """Whether a trail goes along most of a way."""
-    line = LineString([(p["lon"], p["lat"]) for p in way["geometry"]])
+    points = [(p["lon"], p["lat"]) for p in way.get("geometry", []) if p]
+    if len(points) < 2:
+        return False
+    line = LineString(points)
     apart = line.difference(to_shape(route.geometry).buffer(SAME_PLACE)).length
     return apart <= MOST_OF_TRAIL * line.length
 
@@ -176,7 +179,14 @@ def _by_the_maps(
         for map_file in sorted(osm_files.MAPS.glob(f"*{osm_files.MAP_SUFFIX}")):
             for element in osm_files.hiking_routes(map_file):
                 route = numbered.get(element["id"])
-                why = route and why_not_a_walk(element)
+                # Its number can also be that of the way a trail was imported from
+                if not route or not any(
+                    _runs_along(route, member)
+                    for member in element["members"]
+                    if member["type"] == "way"
+                ):
+                    continue
+                why = why_not_a_walk(element)
                 if why and (route.is_inactive or not is_liked(route, session)):
                     found[route.id] = (route, why)
     for route, why in list(found.values()):

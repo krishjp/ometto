@@ -302,7 +302,7 @@ def test_finds_all_paths_of_a_park_in_one_route(session, downloaded, monkeypatch
     paths = [member(arm, id=id) for id, arm in enumerate(arms, 1)]
     element = trail(*paths, id=77, name="Ohiopyle Hiking")
     monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [element])
-    network = add(session, "Ohiopyle Hiking", osm_id=77)
+    network = add(session, "Ohiopyle Hiking", arms[0], osm_id=77)
     assert hiding.roads_and_networks(session) == [(network, "a network of paths")]
     network.is_inactive = False
     assert hiding.roads_and_networks(session) == []
@@ -318,5 +318,24 @@ def test_finds_a_numbered_road_imported_as_a_single_way(session, downloaded):
 def test_a_route_with_the_number_of_a_way_elsewhere_stays(session, downloaded):
     paths, _ = downloaded
     paths[:] = [path(FAR, 901, "9023-310", highway="track")]
+    add(session, "9023-310", osm_id=901)
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_a_route_elsewhere_isnt_a_network_with_its_number(
+    session, downloaded, monkeypatch
+):
+    arms = [[(-120, 40), end] for end in ((-119.98, 40), (-120, 40.02))]
+    arms += [[(-120, 40), end] for end in ((-120.02, 40), (-120, 39.98))]
+    paths = [member(arm, id=id) for id, arm in enumerate(arms, 1)]
+    element = trail(*paths, id=77, name="Ohiopyle Hiking")
+    monkeypatch.setattr(osm_files, "hiking_routes", lambda _: [element])
+    add(session, "Mill Road", FAR, osm_id=77)
+    assert hiding.roads_and_networks(session) == []
+
+
+def test_a_way_with_one_point_left_is_passed_over(session, downloaded):
+    paths, _ = downloaded
+    paths[:] = [path(LINE[:1], 901, "9023-310", highway="track")]
     add(session, "9023-310", osm_id=901)
     assert hiding.roads_and_networks(session) == []
