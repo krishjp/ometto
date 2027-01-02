@@ -126,6 +126,8 @@ def _by_the_maps(
     official = set(session.exec(select(OfficialTrail.route_id)).all())
     by_id: Dict[int, CanonicalRoute] = {}
     copies: Dict[str, list] = defaultdict(list)
+    # Whatever their names, as a network of paths can be called anything
+    numbered = {route.osm_id: route for route in routes if (route.osm_id or 0) > 0}
     for route in routes:
         if route.osm_id is not None:
             if is_wanted(_name(route)):
@@ -163,7 +165,7 @@ def _by_the_maps(
     if mapped_hikes:
         for map_file in sorted(osm_files.MAPS.glob(f"*{osm_files.MAP_SUFFIX}")):
             for element in osm_files.hiking_routes(map_file):
-                route = by_id.get(element["id"])
+                route = numbered.get(element["id"])
                 why = route and why_not_a_walk(element)
                 if why and (route.is_inactive or not is_liked(route, session)):
                     found[route.id] = (route, why)
