@@ -45,7 +45,12 @@ def check_routes(
         # Asked again once an import has redrawn it
         if not again and brouter.is_current(trail.second_opinion, line):
             continue
-        opinion = brouter.opinion(line)
+        # A way to a summit or such is compared with BRouter's own way every time
+        to_place = bool((trail.second_opinion or {}).get("to_place"))
+        opinion = brouter.opinion(line, to_place)
+        if opinion is None:
+            print(f"{route_id} {trail.name}: not checked", flush=True)
+            continue
         checked += 1
         if opinion["doubts"]:
             doubted += 1

@@ -38,6 +38,10 @@ class Unreachable(Exception):
     """No server at BROUTER_URL, or one without the map squares to answer with."""
 
 
+class Unanswered(Exception):
+    """A request that failed, which says nothing about the line."""
+
+
 def tile_names(points: list) -> set[str]:
     """The five degree squares that hold these (lon, lat), named as BRouter does."""
     found = set()
@@ -93,8 +97,11 @@ def length_m(points: list) -> Optional[float]:
         )
     except requests.ConnectionError as e:
         raise Unreachable(f"no server at {settings.BROUTER_URL}") from e
-    except requests.RequestException:
-        return None
+    except requests.RequestException as e:
+        raise Unanswered from e
+    # It gives up on a request that takes too long, and says so in its own words
+    if response.status_code >= 500 or "watchdog" in response.text:
+        raise Unanswered
     # Said of every line, so it would pass for a fault in all of them
     if ".rd5 not found" in response.text:
         raise Unreachable(f"its server says {response.text.strip()[:100]}")
@@ -112,30 +119,33 @@ def _miles(metres: float) -> str:
     return f"{metres / 1609.344:.1f} mi"
 
 
-def doubts(line: LineString, to_place: bool = False) -> list[str]:
+def doubts(line: LineString, to_place: bool = False) -> Optional[list[str]]:
     """
     What BRouter makes of a line of (lon, lat) differently. `to_place` also asks for its
     own way between the ends, which says something only of a way to a summit or such.
+    None for a line that couldn't be asked about.
     """
     ours = TrailLine.of(line).length
     if not ours or ours > MAX_M:
-        return []
+        return None
     points = list(line.coords)
     fetch_tiles(points)
     along = [line.interpolate(i / (VIAS + 1), normalized=True) for i in range(VIAS + 2)]
-    walked = length_m([(p.x, p.y) for p in along])
+    try:
+        walked = length_m([(p.x, p.y) for p in along])
+        own = length_m([points[0], points[-1]]) if to_place else None
+    except Unanswered:
+        return None
     found = []
     if walked is None:
         found.append("BRouter finds no way along it")
     elif _differs(walked, ours):
         found.append(f"BRouter walks it as {_miles(walked)}, not {_miles(ours)}")
-    if to_place:
-        own = length_m([points[0], points[-1]])
-        if own is not None and own > ours and _differs(own, ours):
-            found.append(
-                f"BRouter goes {_miles(own)} instead of {_miles(ours)}: "
-                "check for a shortcut"
-            )
+    if own is not None and own > ours and _differs(own, ours):
+        found.append(
+            f"BRouter goes {_miles(own)} instead of {_miles(ours)}: "
+            "check for a shortcut"
+        )
     return found
 
 
@@ -144,9 +154,13 @@ def _line_key(line: LineString) -> str:
     return hashlib.sha256(points.encode()).hexdigest()[:16]
 
 
-def opinion(line: LineString, to_place: bool = False) -> dict:
-    """What is kept with a trail. See doubts."""
-    return {"line": _line_key(line), "doubts": doubts(line, to_place)}
+def opinion(line: LineString, to_place: bool = False) -> Optional[dict]:
+    """What is kept with a trail, if it could be asked about. See doubts."""
+    found = doubts(line, to_place)
+    if found is None:
+        return None
+    kept = {"line": _line_key(line), "doubts": found}
+    return {**kept, "to_place": True} if to_place else kept
 
 
 def is_current(kept: Optional[dict], line: LineString) -> bool:

@@ -28,6 +28,8 @@ def add_routes(session: Session, bbox: str, dry_run: bool = False) -> int:
     if not map_file:
         sys.exit(f"No map file for {bbox}")
     found = find_routes(map_file, bbox, session)
+    if not settings.BROUTER_URL:
+        print("Not checked: run this through scripts/with-brouter.sh")
     for new in found:
         ride = new.route.ride_m
         bike = f", {ride / METERS_PER_MILE:.1f} mi bike in" if ride else ""
@@ -36,11 +38,15 @@ def add_routes(session: Session, bbox: str, dry_run: bool = False) -> int:
             f"{new.name} | {new.route.walk_m / METERS_PER_MILE:.1f} mi{bike} | "
             f"{lat:.4f},{lon:.4f}"
         )
-        opinion = None
+        # Kept without an answer too, so that a later check compares it like this
+        unasked = opinion = {"to_place": True}
         if settings.BROUTER_URL:
             try:
                 opinion = brouter.opinion(LineString(new.route.points), True)
-                for doubt in opinion["doubts"]:
+                if opinion is None:
+                    print("  Not checked: BRouter didn't answer for it")
+                    opinion = unasked
+                for doubt in opinion.get("doubts", []):
                     print(f"  ? {doubt}")
             except brouter.Unreachable as e:
                 print(f"  Not checked: {e}")
