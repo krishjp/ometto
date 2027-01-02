@@ -21,6 +21,8 @@ from app.add_elevation import add_elevation
 from app.add_places import add_places
 from app.services.approaches import add_full_hikes
 from app.check_closures import check_closures
+from app.check_routes import check_routes
+from app.core.config import settings
 from app.core.constants import PARKS
 from app.core.db import engine
 from app.enrich_routes import enrich
@@ -45,6 +47,14 @@ def steps(bbox: str, map_region: str | None) -> list[tuple[str, Callable]]:
     def all_loops(session: Session) -> bool:
         return all(loop.why_not != UNREAD for loop in close_loops(session, bbox))
 
+    def second_opinion(session: Session) -> bool:
+        if not settings.BROUTER_URL:
+            print("Not checked: run this through scripts/with-brouter.sh")
+            return True
+        checked, doubted = check_routes(session, bbox)
+        print(f"BRouter doubts {doubted} of {checked} trails")
+        return True
+
     download = [("map file", lambda: get_map(map_region))] if map_region else []
     return download + [
         # Also sets where trails start, their parks, and what the official maps differ on
@@ -56,6 +66,8 @@ def steps(bbox: str, map_region: str | None) -> list[tuple[str, Callable]]:
         ("article views", with_session(lambda s: add_article_views(s, only_new=True))),
         ("towns and states", with_session(add_places)),
         ("climbs", with_session(add_elevation)),
+        # Lines BRouter can't walk are kept as doubts with the trail
+        ("second opinion", with_session(second_opinion)),
         (
             "notices",
             with_session(
