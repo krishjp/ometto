@@ -72,3 +72,20 @@ def test_photos_alone_dont_keep_one_shown(session):
     session.add(route)
     module.name_unnamed(session)
     assert route.is_inactive is True
+
+
+def test_two_places_of_one_name_and_rank(session, monkeypatch):
+    twins = [FALLS, Goal("Quiet Falls", "waterfall", (10.001, 47.005))]
+    monkeypatch.setattr(module, "_goals", lambda map_file: twins)
+    trail(session, "Unnamed Trail 11")
+    assert module.name_unnamed(session, dry_run=True)["named"] == 1
+
+
+def test_a_place_is_reached_as_far_north_as_alaska(session, monkeypatch):
+    # 85 m east of the trail
+    place = Goal("Far Falls", "waterfall", (10.0021, 69.0))
+    monkeypatch.setattr(module, "_goals", lambda map_file: [place])
+    route = trail(session, "Unnamed Trail 12", south=68.99, north=69.01)
+    route.geometry = from_shape(LineString([(9.99988, 68.99), (9.99988, 69.01)]), 4326)
+    module.name_unnamed(session)
+    assert route.name == "Far Falls Trail"

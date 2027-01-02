@@ -10,6 +10,7 @@ Needs the map files of the areas: see app.get_map. Trails in no map file are lef
 
 import argparse
 import logging
+import math
 import re
 import sys
 from collections import defaultdict
@@ -25,6 +26,7 @@ from app.models.models import CanonicalRoute
 from app.services.hiding import is_used
 from app.services.osm_files import find_map
 from app.services.place_hikes import Goal, _goals
+from app.services.renaming import rename
 from app.services.trail_names import UNNAMED
 from app.services.trail_line import (
     METERS_PER_DEGREE,
@@ -46,7 +48,8 @@ def _reached(line, goals: list[Goal], tree: shapely.STRtree) -> Optional[Goal]:
     latitude = line.coords[0][1]
     flat = in_metres(line, latitude)
     # Generous in degrees, then measured in metres
-    near = tree.query(line, "dwithin", distance=AT_M * 2 / METERS_PER_DEGREE)
+    reach = AT_M * 2 / (METERS_PER_DEGREE * math.cos(math.radians(latitude)))
+    near = tree.query(line, "dwithin", distance=reach)
     found = []
     for i in near:
         goal = goals[i]
@@ -55,7 +58,8 @@ def _reached(line, goals: list[Goal], tree: shapely.STRtree) -> Optional[Goal]:
         )
         if away <= AT_M:
             found.append((RANK.get(goal.kind, 3), away, goal.name, goal))
-    return min(found)[3] if found else None
+    # Places themselves don't sort
+    return min(found, key=lambda f: f[:3])[3] if found else None
 
 
 def _has_one(name: str, goal: Goal, session: Session) -> bool:
@@ -96,6 +100,8 @@ def name_unnamed(
         )
     by_map = defaultdict(list)
     counts = {"named": 0, "hidden": 0, "left": 0}
+    # Given in this run, which a dry run has nowhere else to look up
+    given: list[tuple[str, tuple]] = []
     for route in session.exec(query.order_by(CanonicalRoute.id)).all():
         line = to_shape(route.geometry)
         west, south, east, north = line.bounds
@@ -123,14 +129,18 @@ def name_unnamed(
             name = name or f"{goal.name} Trail"
             # One of a name: the longest, unless a trail is called that already
             routes.sort(key=lambda route: -(route.length_m or 0))
-            if not _has_one(name, goal, session):
+            taken = any(
+                other == name and math.dist(at, goal.at) <= SAME_NAME_NEAR
+                for other, at in given
+            )
+            if not taken and not _has_one(name, goal, session):
                 route = routes.pop(0)
                 counts["named"] += 1
+                given.append((name, goal.at))
                 print(f"{route.id} {route.name} -> {name}", flush=True)
                 if not dry_run:
-                    # Kept by imports, which know it by what the map calls it
-                    route.map_name = route.map_name or route.name
-                    route.name = name
+                    # Its sections follow, and imports keep the new name
+                    rename(route, name, session)
                     session.add(route)
                     session.flush()
             hide += routes
